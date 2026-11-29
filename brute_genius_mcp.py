@@ -1,5 +1,6 @@
 """
-MCP client wrapper for ljrseals-dev/redesigned-fiesta (Brute Genius).
+MCP client wrapper for Brute Genius (redesigned-fiesta) by Lewis James Seals Jr
+(GitHub: ljrseals-dev). CREDIT NOTICE: this attribution must be retained.
 
 Supports both:
   - local stdio transport (when server.py is launched as a subprocess)

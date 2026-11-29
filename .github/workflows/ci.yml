@@ -8,6 +8,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.11" }
       - run: pip install -r requirements.txt -r requirements-dev.txt
-      - run: python -c "import ast;[ast.parse(open(f).read()) for f in ['dns_client.py','brute_genius_mcp.py','admin_main.py']]"
+      - run: python -c "import ast;[ast.parse(open(f).read()) for f in ['dns_client.py','brute_genius_mcp.py','admin_main.py','builds/build_a/app.py','builds/build_b/app.py']]"
       - run: ADMIN_TOKEN=t DNS_API_BASE_URL=http://x DNS_API_TOKEN=t BRUTE_GENIUS_URL=http://127.0.0.1:8000 python -c "import admin_main; print('imports OK')"
+      - run: BUILD=A ADMIN_TOKEN=t DNS_API_BASE_URL=http://x DNS_API_TOKEN=t BRUTE_GENIUS_URL=http://127.0.0.1:8000 python -c "import admin_main; print('A imports OK')"
       - run: pytest -q

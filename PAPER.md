@@ -2,19 +2,19 @@
 
 **DNS Brute Genius Admin: design notes, credits, and honest limitations**
 
-*[YOUR NAME] · November 2026 · v1.0*
+*[YOUR NAME] · November 2026 · v1.1 (A/B builds)*
 
 ---
 
 ## Abstract
 
-I wanted to tune DNS settings (TTL, record weight, failover mode) for a service in front of a quantized local LLM, and I wanted a combinatorial search tool to do the tuning. The tool I found, Brute Genius by ljrseals-dev, spends real GPU money. So the real question wasn't "how do I call it" but "how do I make sure I can never be surprised by the bill." This paper describes the small three-file service I built around that question, who made the pieces I'm standing on, and where my version is still weak.
+I wanted to tune DNS settings (TTL, record weight, failover mode) for a service in front of a quantized local LLM, and I wanted a combinatorial search tool to do the tuning. The tool I found, Brute Genius by Lewis James Seals Jr (ljrseals-dev), spends real GPU money. So the real question wasn't "how do I call it" but "how do I make sure I can never be surprised by the bill." This paper describes the small three-file service I built around that question, who made the pieces I'm standing on, and where my version is still weak.
 
 ## 1. Where this came from
 
-I started from a few X posts about Shifter quantization (SQ2/SQ4) and about ljrseals-dev's MCP tools. My notes from that reading claimed large speedups for 2-bit quantization and a few-percent accuracy loss. I did not verify those numbers myself, and nothing in this repo depends on them. They are the *reason* I care about latency and cost at the DNS layer, not a result I'm reporting.
+I started from a few X posts about Shifter quantization (SQ2/SQ4) and about Lewis James Seals Jr's (ljrseals-dev) MCP tools. My notes from that reading claimed large speedups for 2-bit quantization and a few-percent accuracy loss. I did not verify those numbers myself, and nothing in this repo depends on them. They are the *reason* I care about latency and cost at the DNS layer, not a result I'm reporting.
 
-The workflow itself comes from ljrseals-dev's other two tools. **5-Senses** looks at and verifies things (files, imports, tests). **coding-agent** writes code. I wrote a Master Prompt that makes the second never claim "done" without the first confirming it.
+The workflow itself comes from Lewis James Seals Jr's other two tools. **5-Senses** looks at and verifies things (files, imports, tests). **coding-agent** writes code. I wrote a Master Prompt that makes the second never claim "done" without the first confirming it.
 
 ## 2. What I built
 
@@ -61,6 +61,12 @@ I'd rather you hear these from me. Items 1-4 from v1.0 were fixed in the v1.1 se
 
 A persistent plan registry; a persistent MCP session; provider adapters; and finally using the search to tune a real record set and report actual before/after latency.
 
+## 6b. A/B build
+
+Rather than overwrite v1.0, the repo ships two builds behind one launcher (`BUILD=A|B`). **A** is the original v1.0; **B** is the hardened v1.1. Shared modules are identical; only the admin app differs (`docs/A-to-B.diff`). `/health` reports the build. The test suite runs the same contract tests against both (auth, probe-before-plan, 402, $10 clamp, kill), then asserts the differences: B fails closed and rejects unknown launches, while A's tests record the gaps (a missing estimate passes as $0; any `plan_id` can be launched). That keeps the comparison reproducible instead of anecdotal. A is for comparison only.
+
+A note on "weights": the open limitations in §5 are code and protocol issues (process-per-call stdio, a single assumed DNS REST shape, no rate limiting). They are not a model-weights problem. DNS record *weights* are a search dimension in the Brute Genius space (and are how weighted traffic splits are done), but tuning them cannot fix authentication or transport design.
+
 ## 7. Credit
 
-Full list in `CREDITS.md`. In short: **ljrseals-dev** made Brute Genius, 5-Senses, and coding-agent, and the cost-ceiling idea is theirs. The open-source stack is FastAPI, Pydantic, Uvicorn, Requests, HTTPX; the protocol is MCP. The Shifter and ResonX.pro ideas informed my thinking but aren't implemented here. AI assistants helped me draft and I own the result.
+Full list in `CREDITS.md`. In short: **Lewis James Seals Jr (ljrseals-dev)** made Brute Genius, 5-Senses, and coding-agent, and the cost-ceiling idea is theirs. The open-source stack is FastAPI, Pydantic, Uvicorn, Requests, HTTPX; the protocol is MCP. The Shifter and ResonX.pro ideas informed my thinking but aren't implemented here. AI assistants helped me draft and I own the result.

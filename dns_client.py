@@ -1,5 +1,6 @@
 """
 DNS-API Client for multi-provider record management.
+Part of DNS Brute Genius Admin, built on tools by Lewis James Seals Jr (ljrseals-dev).
 Supports token/API-key auth via environment variables.
 Uses requests; extendable to lexicon for broader provider coverage.
 """

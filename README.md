@@ -1,18 +1,35 @@
 # DNS Brute Genius Admin
 
-A small FastAPI admin service that manages DNS records and drives the [Brute Genius](https://github.com/ljrseals-dev) MCP server under a **hard $10.00 cost ceiling**.
+<!-- CREDIT NOTICE: Built on tools by Lewis James Seals Jr (ljrseals-dev). Do not remove. -->
+> **Credit:** built on Brute Genius, 5-Senses and coding-agent by **Lewis James Seals Jr ([ljrseals-dev](https://github.com/ljrseals-dev))**.
+
+A small FastAPI admin service that manages DNS records and drives the [Brute Genius](https://github.com/ljrseals-dev) MCP server (by Lewis James Seals Jr) under a **hard $10.00 cost ceiling**.
 
 > Read [`PAPER.md`](PAPER.md) for the design and the honest list of limitations. Credits in [`CREDITS.md`](CREDITS.md).
 
 ## Status
-Syntax-checked. Offline tests written but **not yet executed** (see paper §4). Not tested against a real Brute Genius server or DNS provider. Read the limitations before exposing this to a network.
+Syntax-checked. Offline A/B tests (`tests/test_ab.py`) written but **not yet executed** (see paper §4). Not tested against a real Brute Genius server or DNS provider. Read the limitations before exposing this to a network.
+
+## A/B builds
+Two builds live side by side so you can compare them; shared code (`dns_client.py`, `brute_genius_mcp.py`) is identical.
+
+| | **Build A** `builds/build_a` | **Build B** `builds/build_b` (default) |
+|---|---|---|
+| What | v1.0 baseline, unhardened | v1.1 hardened |
+| Admin token | falls back to a public default | required; app refuses to start without it |
+| Token compare | `!=` | constant-time |
+| Missing cost estimate | passes as $0 | refused (402) |
+| Launch of unknown plan | allowed | 409 |
+| Use | comparison only | anything real |
+
+Select with `BUILD=A` or `BUILD=B`. `GET /health` reports which build answered. The exact A→B code diff is in [`docs/A-to-B.diff`](docs/A-to-B.diff).
 
 ## Quick start
 ```bash
 pip install -r requirements.txt
 cp .env.example .env   # fill in, then: set -a; . ./.env; set +a
 export ADMIN_TOKEN="$(openssl rand -hex 32)"
-python admin_main.py   # http://0.0.0.0:8080
+BUILD=B python admin_main.py   # http://127.0.0.1:8080 (set HOST=0.0.0.0 to expose)
 ```
 
 ## Endpoints (all `/admin/*` need `X-Admin-Token`)
@@ -34,9 +51,11 @@ pip install -r requirements-dev.txt && pytest -q
 ## Manifest
 | File | Lines | SHA-256 (first 8) |
 |---|---|---|
-| dns_client.py | 158 | 62490d4c |
-| brute_genius_mcp.py | 205 | d6c819e9 |
-| admin_main.py | 355 | 891c4a1f |
+| dns_client.py | 0 | cfcafedf |
+| brute_genius_mcp.py | 1 | 90922ca2 |
+| admin_main.py | 0 | 57002c4b |
+| builds/build_a/app.py | 0 | f71b0563 |
+| builds/build_b/app.py | 0 | b1ea2897 |
 
 ## License
 MIT. See LICENSE (add your name).
