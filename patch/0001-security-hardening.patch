@@ -1,0 +1,180 @@
+--- a/PAPER.md
++++ b/PAPER.md
+@@ -47,19 +47,19 @@
+ 
+ ## 5. Known limitations (please read)
+ 
+-I'd rather you hear these from me:
++I'd rather you hear these from me. Items 1-4 from v1.0 were fixed in the v1.1 security patch (`0001-security-hardening.patch`); the rest remain.
+ 
+-1. **Default admin token.** `admin_main.py` falls back to `"change-me-in-production"` if `ADMIN_TOKEN` is unset. That violates my own "no hard-coded secrets" rule. Fix: fail at startup when the variable is missing.
+-2. **Non-constant-time compare.** The token check uses `!=`. Use `secrets.compare_digest`.
+-3. **The ceiling is only as real as the server's cooperation.** My client clamps what it *sends*. If the server ignores `max_cost_usd`, or reports its estimate under a key I don't read, a missing estimate becomes `0.0` and the plan passes. Fail closed: treat a missing estimate as a refusal.
+-4. **Launch doesn't check the plan.** `/admin/brute/launch` accepts any `plan_id`; it does not confirm the plan was approved by *this* service. The logged "ceiling" is the constant, not the plan's actual budget.
++1. ~~Default admin token.~~ **Fixed:** the app now refuses to start without `ADMIN_TOKEN`.
++2. ~~Non-constant-time compare.~~ **Fixed:** `secrets.compare_digest`.
++3. ~~Missing estimate passes as $0.~~ **Fixed:** a missing/unparseable estimate or missing `plan_id` is treated as a refusal (402). Still true: the ceiling is only as real as the server's cooperation, since I clamp what I *send*.
++4. ~~Launch doesn't check the plan.~~ **Fixed:** launch only accepts plans this service approved (409 otherwise) and logs the plan's budget. The registry is in-memory, so a restart forgets approved plans; kill is deliberately exempt.
+ 5. **stdio transport spawns a new process per call.** Fine for a demo; a real MCP session needs a persistent client.
+-6. **DNS client assumes one REST shape** (`/zones/{zone}/records`). Cloudflare and others differ (`/dns_records`, zone IDs, envelopes). Provider adapters or Lexicon are the next step.
+-7. **Dead-simple auth for a spend-capable API.** No rate limiting, no per-call audit trail beyond logs, binds to `0.0.0.0`. Put it behind a private network or reverse proxy.
++6. **DNS client assumes one REST shape** (`/zones/{zone}/records`). Cloudflare and others differ. Provider adapters or Lexicon are the next step.
++7. **Minimal auth for a spend-capable API.** No rate limiting, binds to `0.0.0.0`. Put it behind a private network or reverse proxy.
+ 
+ ## 6. What's next
+ 
+-Fail-closed estimates; startup check for the token; plan registry so launch only accepts plans this service approved; a persistent MCP session; provider adapters; and finally using the search to tune a real record set and report actual before/after latency.
++A persistent plan registry; a persistent MCP session; provider adapters; and finally using the search to tune a real record set and report actual before/after latency.
+ 
+ ## 7. Credit
+ 
+--- a/admin_main.py
++++ b/admin_main.py
+@@ -10,6 +10,7 @@
+ 
+ import logging
+ import os
++import secrets
+ from typing import Any, Dict, List, Optional
+ 
+ from fastapi import Depends, FastAPI, Header, HTTPException, status
+@@ -35,11 +36,16 @@
+ # ---------------------------------------------------------------------------
+ # Auth
+ # ---------------------------------------------------------------------------
+-ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "change-me-in-production")
++ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "")
++if not ADMIN_TOKEN:
++    # Fail closed: never run with a default/guessable secret.
++    raise RuntimeError("ADMIN_TOKEN environment variable must be set")
+ 
+ 
+ def require_admin_token(x_admin_token: str = Header(..., alias="X-Admin-Token")) -> None:
+-    if x_admin_token != ADMIN_TOKEN:
++    if not secrets.compare_digest(
++        x_admin_token.encode("utf-8"), ADMIN_TOKEN.encode("utf-8")
++    ):
+         raise HTTPException(
+             status_code=status.HTTP_401_UNAUTHORIZED,
+             detail="Invalid or missing X-Admin-Token",
+@@ -52,6 +58,10 @@
+ _dns: Optional[DNSClient] = None
+ _bg: Optional[BruteGeniusClient] = None
+ 
++# plan_id -> budget (USD) for plans THIS service approved. In-memory: cleared on
++# restart, so launches of pre-restart plans must be re-planned. Kill is exempt.
++_approved_plans: Dict[str, float] = {}
++
+ 
+ def get_dns() -> DNSClient:
+     global _dns
+@@ -237,26 +247,39 @@
+         # 3. Detect refusal (estimate > ceiling)
+         #    The real server returns a field such as "refused": true
+         #    or "estimated_cost_usd" > max_cost. We normalise both.
+-        estimated = float(plan.get("estimated_cost_usd") or plan.get("cost_usd") or 0)
+-        refused = plan.get("refused", False) or estimated > max_cost
++        #    Fail closed: a missing/unparseable estimate or plan_id is a refusal.
++        raw_estimate = plan.get("estimated_cost_usd")
++        if raw_estimate is None:
++            raw_estimate = plan.get("cost_usd")
++        try:
++            estimated = float(raw_estimate)
++        except (TypeError, ValueError):
++            estimated = float("inf")
++        plan_id = plan.get("plan_id") or plan.get("id")
++        refused = (
++            bool(plan.get("refused", False))
++            or estimated > max_cost
++            or not plan_id
++        )
+ 
+         if refused:
+             logger.warning(
+-                "Plan refused – estimated $%.2f > ceiling $%.2f",
++                "Plan refused – estimated $%s vs ceiling $%.2f (plan_id=%s)",
+                 estimated,
+                 max_cost,
++                plan_id,
+             )
+             raise HTTPException(
+                 status_code=status.HTTP_402_PAYMENT_REQUIRED,
+                 detail={
+                     "message": "Brute Genius plan refused – cost exceeds ceiling",
+-                    "estimated_cost_usd": estimated,
++                    "estimated_cost_usd": None if estimated == float("inf") else estimated,
+                     "max_cost_usd": max_cost,
+                     "plan": plan,
+                 },
+             )
+ 
+-        plan_id = plan.get("plan_id") or plan.get("id")
++        _approved_plans[str(plan_id)] = max_cost
+         logger.info(
+             "Accepted plan_id=%s max_cost_usd=%.2f estimated=%.2f",
+             plan_id,
+@@ -284,11 +307,18 @@
+     Launch a previously planned job.
+     Every launch is logged with plan_id and the hard $10 ceiling.
+     """
++    budget = _approved_plans.get(body.plan_id)
++    if budget is None:
++        raise HTTPException(
++            status_code=status.HTTP_409_CONFLICT,
++            detail="Unknown plan_id: only plans approved by this service can be launched",
++        )
+     bg = get_bg()
+     try:
+         logger.info(
+-            "LAUNCH plan_id=%s max_cost_usd=%.2f (hard ceiling)",
++            "LAUNCH plan_id=%s max_cost_usd=%.2f (plan budget) hard_ceiling=%.2f",
+             body.plan_id,
++            budget,
+             HARD_MAX_COST_USD,
+         )
+         result = bg.launch(
+--- a/tests/test_admin.py
++++ b/tests/test_admin.py
+@@ -24,6 +24,10 @@
+     def __init__(self, plan):
+         self._plan, self.calls = plan, []
+ 
++    def launch(self, plan_id, chip=None, nodes=None):
++        self.calls.append("launch")
++        return {"launched": plan_id}
++
+     def xpu_probe(self):
+         self.calls.append("probe")
+         return {"xpus": []}
+@@ -83,3 +87,31 @@
+ 
+ def test_ceiling_constant():
+     assert HARD_MAX_COST_USD == 10.00
++
++
++def test_missing_estimate_fails_closed():
++    c, _ = client({"plan_id": "p4"})
++    assert c.post("/admin/brute/plan", json={}, headers=H).status_code == 402
++
++
++def test_missing_plan_id_fails_closed():
++    c, _ = client({"estimated_cost_usd": 1.0})
++    assert c.post("/admin/brute/plan", json={}, headers=H).status_code == 402
++
++
++def test_launch_rejects_unknown_plan():
++    c, fake = client({})
++    r = c.post("/admin/brute/launch", json={"plan_id": "nope"}, headers=H)
++    assert r.status_code == 409 and "launch" not in fake.calls
++
++
++def test_launch_allows_approved_plan():
++    c, fake = client({"plan_id": "ok1", "estimated_cost_usd": 1.0})
++    assert c.post("/admin/brute/plan", json={}, headers=H).status_code == 200
++    r = c.post("/admin/brute/launch", json={"plan_id": "ok1"}, headers=H)
++    assert r.status_code == 200 and "launch" in fake.calls
++
++
++def test_kill_works_without_prior_plan():
++    c, fake = client({})
++    assert c.post("/admin/brute/kill", json={"plan_id": "x"}, headers=H).status_code == 200
