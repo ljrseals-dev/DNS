@@ -13,6 +13,10 @@ This project stands on other people's work. Here is who did what.
 - **ResonX.pro** – the "preamp" / semantic-engineering idea that surfaced in my exploratory notes. It is *not* implemented in this repo; it is credited as context only.
 - The commenter who asked for "a model converter" under the Shifter post, for pointing at the real gap.
 
+## Literature cited in `PAPER_ACADEMIC.md`
+- Birger Madsen, *Statistics for Non-Statisticians* (Springer, 2011; 2nd ed. 2016) – used to structure the proposed evaluation protocol only.
+- Rudolf Steiner, *Intuitive Thinking as a Spiritual Path* (Anthroposophic Press, 1995, trans. Michael Lipson; German original 1894) – used as an analogy for the perceive-then-verify workflow only.
+
 ## Open-source building blocks
 - [FastAPI](https://fastapi.tiangolo.com/), [Pydantic](https://docs.pydantic.dev/), [Uvicorn](https://www.uvicorn.org/), [Requests](https://requests.readthedocs.io/), [HTTPX](https://www.python-httpx.org/).
 - [Lexicon](https://github.com/AnalogJ/lexicon) (AnalogJ) – considered as the multi-provider route; not a dependency yet.

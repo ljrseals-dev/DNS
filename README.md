@@ -5,7 +5,7 @@
 
 A small FastAPI admin service that manages DNS records and drives the [Brute Genius](https://github.com/ljrseals-dev) MCP server (by Lewis James Seals Jr) under a **hard $10.00 cost ceiling**.
 
-> Read [`PAPER.md`](PAPER.md) for the design and the honest list of limitations. Credits in [`CREDITS.md`](CREDITS.md).
+> Read [`PAPER.md`](PAPER.md) (plain-voice) or [`PAPER_ACADEMIC.md`](PAPER_ACADEMIC.md) (formal manuscript) for the design and the honest list of limitations. Credits in [`CREDITS.md`](CREDITS.md).
 
 ## Status
 - **Executed (42/42 pass):** `python tools/offline_harness.py` runs the real `dns_client` against a local HTTP server, the real `brute_genius_mcp` stdio path against a fake MCP server, and the real route logic of both builds (402, fail-closed, launch registry, token check, kill) and Build B's A/B split (create, rollback, shift, restore). `fastapi`, `pydantic` and `httpx` were stubbed because they could not be installed in the build sandbox, so this does **not** cover routing, 422 validation or header wiring.
