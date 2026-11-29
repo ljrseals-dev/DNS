@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import os
+import secrets
 from typing import Any, Dict, List, Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException, status
@@ -35,11 +36,16 @@ logger = logging.getLogger("admin")
 # ---------------------------------------------------------------------------
 # Auth
 # ---------------------------------------------------------------------------
-ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "change-me-in-production")
+ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "")
+if not ADMIN_TOKEN:
+    # Fail closed: never run with a default/guessable secret.
+    raise RuntimeError("ADMIN_TOKEN environment variable must be set")
 
 
 def require_admin_token(x_admin_token: str = Header(..., alias="X-Admin-Token")) -> None:
-    if x_admin_token != ADMIN_TOKEN:
+    if not secrets.compare_digest(
+        x_admin_token.encode("utf-8"), ADMIN_TOKEN.encode("utf-8")
+    ):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or missing X-Admin-Token",
@@ -51,6 +57,10 @@ def require_admin_token(x_admin_token: str = Header(..., alias="X-Admin-Token"))
 # ---------------------------------------------------------------------------
 _dns: Optional[DNSClient] = None
 _bg: Optional[BruteGeniusClient] = None
+
+# plan_id -> budget (USD) for plans THIS service approved. In-memory: cleared on
+# restart, so launches of pre-restart plans must be re-planned. Kill is exempt.
+_approved_plans: Dict[str, float] = {}
 
 
 def get_dns() -> DNSClient:
@@ -237,26 +247,39 @@ def brute_plan(body: PlanRequest) -> Dict[str, Any]:
         # 3. Detect refusal (estimate > ceiling)
         #    The real server returns a field such as "refused": true
         #    or "estimated_cost_usd" > max_cost. We normalise both.
-        estimated = float(plan.get("estimated_cost_usd") or plan.get("cost_usd") or 0)
-        refused = plan.get("refused", False) or estimated > max_cost
+        #    Fail closed: a missing/unparseable estimate or plan_id is a refusal.
+        raw_estimate = plan.get("estimated_cost_usd")
+        if raw_estimate is None:
+            raw_estimate = plan.get("cost_usd")
+        try:
+            estimated = float(raw_estimate)
+        except (TypeError, ValueError):
+            estimated = float("inf")
+        plan_id = plan.get("plan_id") or plan.get("id")
+        refused = (
+            bool(plan.get("refused", False))
+            or estimated > max_cost
+            or not plan_id
+        )
 
         if refused:
             logger.warning(
-                "Plan refused – estimated $%.2f > ceiling $%.2f",
+                "Plan refused – estimated $%s vs ceiling $%.2f (plan_id=%s)",
                 estimated,
                 max_cost,
+                plan_id,
             )
             raise HTTPException(
                 status_code=status.HTTP_402_PAYMENT_REQUIRED,
                 detail={
                     "message": "Brute Genius plan refused – cost exceeds ceiling",
-                    "estimated_cost_usd": estimated,
+                    "estimated_cost_usd": None if estimated == float("inf") else estimated,
                     "max_cost_usd": max_cost,
                     "plan": plan,
                 },
             )
 
-        plan_id = plan.get("plan_id") or plan.get("id")
+        _approved_plans[str(plan_id)] = max_cost
         logger.info(
             "Accepted plan_id=%s max_cost_usd=%.2f estimated=%.2f",
             plan_id,
@@ -284,11 +307,18 @@ def brute_launch(body: LaunchRequest) -> Dict[str, Any]:
     Launch a previously planned job.
     Every launch is logged with plan_id and the hard $10 ceiling.
     """
+    budget = _approved_plans.get(body.plan_id)
+    if budget is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Unknown plan_id: only plans approved by this service can be launched",
+        )
     bg = get_bg()
     try:
         logger.info(
-            "LAUNCH plan_id=%s max_cost_usd=%.2f (hard ceiling)",
+            "LAUNCH plan_id=%s max_cost_usd=%.2f (plan budget) hard_ceiling=%.2f",
             body.plan_id,
+            budget,
             HARD_MAX_COST_USD,
         )
         result = bg.launch(

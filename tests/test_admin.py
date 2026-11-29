@@ -24,6 +24,10 @@ class FakeBG:
     def __init__(self, plan):
         self._plan, self.calls = plan, []
 
+    def launch(self, plan_id, chip=None, nodes=None):
+        self.calls.append("launch")
+        return {"launched": plan_id}
+
     def xpu_probe(self):
         self.calls.append("probe")
         return {"xpus": []}
@@ -83,3 +87,31 @@ def test_kill_calls_tool():
 
 def test_ceiling_constant():
     assert HARD_MAX_COST_USD == 10.00
+
+
+def test_missing_estimate_fails_closed():
+    c, _ = client({"plan_id": "p4"})
+    assert c.post("/admin/brute/plan", json={}, headers=H).status_code == 402
+
+
+def test_missing_plan_id_fails_closed():
+    c, _ = client({"estimated_cost_usd": 1.0})
+    assert c.post("/admin/brute/plan", json={}, headers=H).status_code == 402
+
+
+def test_launch_rejects_unknown_plan():
+    c, fake = client({})
+    r = c.post("/admin/brute/launch", json={"plan_id": "nope"}, headers=H)
+    assert r.status_code == 409 and "launch" not in fake.calls
+
+
+def test_launch_allows_approved_plan():
+    c, fake = client({"plan_id": "ok1", "estimated_cost_usd": 1.0})
+    assert c.post("/admin/brute/plan", json={}, headers=H).status_code == 200
+    r = c.post("/admin/brute/launch", json={"plan_id": "ok1"}, headers=H)
+    assert r.status_code == 200 and "launch" in fake.calls
+
+
+def test_kill_works_without_prior_plan():
+    c, fake = client({})
+    assert c.post("/admin/brute/kill", json={"plan_id": "x"}, headers=H).status_code == 200

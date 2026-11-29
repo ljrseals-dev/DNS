@@ -47,19 +47,19 @@ The whole point is the money rules, so they are layered rather than trusted to o
 
 ## 5. Known limitations (please read)
 
-I'd rather you hear these from me:
+I'd rather you hear these from me. Items 1-4 from v1.0 were fixed in the v1.1 security patch (`0001-security-hardening.patch`); the rest remain.
 
-1. **Default admin token.** `admin_main.py` falls back to `"change-me-in-production"` if `ADMIN_TOKEN` is unset. That violates my own "no hard-coded secrets" rule. Fix: fail at startup when the variable is missing.
-2. **Non-constant-time compare.** The token check uses `!=`. Use `secrets.compare_digest`.
-3. **The ceiling is only as real as the server's cooperation.** My client clamps what it *sends*. If the server ignores `max_cost_usd`, or reports its estimate under a key I don't read, a missing estimate becomes `0.0` and the plan passes. Fail closed: treat a missing estimate as a refusal.
-4. **Launch doesn't check the plan.** `/admin/brute/launch` accepts any `plan_id`; it does not confirm the plan was approved by *this* service. The logged "ceiling" is the constant, not the plan's actual budget.
+1. ~~Default admin token.~~ **Fixed:** the app now refuses to start without `ADMIN_TOKEN`.
+2. ~~Non-constant-time compare.~~ **Fixed:** `secrets.compare_digest`.
+3. ~~Missing estimate passes as $0.~~ **Fixed:** a missing/unparseable estimate or missing `plan_id` is treated as a refusal (402). Still true: the ceiling is only as real as the server's cooperation, since I clamp what I *send*.
+4. ~~Launch doesn't check the plan.~~ **Fixed:** launch only accepts plans this service approved (409 otherwise) and logs the plan's budget. The registry is in-memory, so a restart forgets approved plans; kill is deliberately exempt.
 5. **stdio transport spawns a new process per call.** Fine for a demo; a real MCP session needs a persistent client.
-6. **DNS client assumes one REST shape** (`/zones/{zone}/records`). Cloudflare and others differ (`/dns_records`, zone IDs, envelopes). Provider adapters or Lexicon are the next step.
-7. **Dead-simple auth for a spend-capable API.** No rate limiting, no per-call audit trail beyond logs, binds to `0.0.0.0`. Put it behind a private network or reverse proxy.
+6. **DNS client assumes one REST shape** (`/zones/{zone}/records`). Cloudflare and others differ. Provider adapters or Lexicon are the next step.
+7. **Minimal auth for a spend-capable API.** No rate limiting, binds to `0.0.0.0`. Put it behind a private network or reverse proxy.
 
 ## 6. What's next
 
-Fail-closed estimates; startup check for the token; plan registry so launch only accepts plans this service approved; a persistent MCP session; provider adapters; and finally using the search to tune a real record set and report actual before/after latency.
+A persistent plan registry; a persistent MCP session; provider adapters; and finally using the search to tune a real record set and report actual before/after latency.
 
 ## 7. Credit
 
