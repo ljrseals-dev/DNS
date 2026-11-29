@@ -55,7 +55,12 @@ class BruteGeniusClient:
                   (e.g. http://127.0.0.1:8000)
         server_script: absolute path to server.py for stdio transport
         """
-        self.base_url = (base_url or os.getenv("BRUTE_GENIUS_URL", "")).rstrip("/")
+        # None  -> use BRUTE_GENIUS_URL from the environment
+        # ""    -> force stdio transport, ignoring the environment
+        # "..." -> use this URL
+        if base_url is None:
+            base_url = os.getenv("BRUTE_GENIUS_URL", "")
+        self.base_url = base_url.rstrip("/")
         self.server_script = server_script or os.getenv("BRUTE_GENIUS_SERVER_SCRIPT")
         self.timeout = timeout
         self._http = httpx.Client(timeout=timeout) if self.base_url else None

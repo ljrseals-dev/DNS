@@ -8,8 +8,8 @@ A small FastAPI admin service that manages DNS records and drives the [Brute Gen
 > Read [`PAPER.md`](PAPER.md) (plain-voice) or [`PAPER_ACADEMIC.md`](PAPER_ACADEMIC.md) (formal manuscript) for the design and the honest list of limitations. Credits in [`CREDITS.md`](CREDITS.md).
 
 ## Status
-- **Executed (42/42 pass):** `python tools/offline_harness.py` runs the real `dns_client` against a local HTTP server, the real `brute_genius_mcp` stdio path against a fake MCP server, and the real route logic of both builds (402, fail-closed, launch registry, token check, kill) and Build B's A/B split (create, rollback, shift, restore). `fastapi`, `pydantic` and `httpx` were stubbed because they could not be installed in the build sandbox, so this does **not** cover routing, 422 validation or header wiring.
-- **Still unexecuted:** `pytest -q` (`tests/test_ab.py`), which needs the real dependencies. CI runs it on first push.
+- **Executed (44/44 pass):** `python tools/offline_harness.py` runs the real `dns_client` against a local HTTP server, the real `brute_genius_mcp` stdio path against a fake MCP server, and the real route logic of both builds (402, fail-closed, launch registry, token check, kill) and Build B's A/B split (create, rollback, shift, restore). `fastapi`, `pydantic` and `httpx` were stubbed because they could not be installed in the build sandbox, so this does **not** cover routing, 422 validation or header wiring.
+- **Still unexecuted:** `pytest -q` (`tests/test_ab.py`, `tests/test_client_contract.py`), which needs the real dependencies. CI runs it on first push.
 - Not tested against a real Brute Genius server or DNS provider.
 
 ## A/B builds
@@ -58,7 +58,7 @@ pip install -r requirements-dev.txt && pytest -q
 | File | Lines | SHA-256 (first 8) |
 |---|---|---|
 | dns_client.py | 0 | cfcafedf |
-| brute_genius_mcp.py | 1 | 90922ca2 |
+| brute_genius_mcp.py | 1 | cff6da9b |
 | admin_main.py | 0 | 57002c4b |
 | builds/build_a/app.py | 0 | f71b0563 |
 | builds/build_b/app.py | 0 | 0147fecb |

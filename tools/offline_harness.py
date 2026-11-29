@@ -41,16 +41,16 @@ open("/tmp/_fake_mcp_server.py", "w").write(textwrap.dedent('''
     a = req["params"]["arguments"]
     print(json.dumps({"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":json.dumps({"tool":req["params"]["name"],"args":a})}]}}))
 '''))
-_u=os.environ.pop("BRUTE_GENIUS_URL")
 cl = bgm.BruteGeniusClient(base_url="", server_script="/tmp/_fake_mcp_server.py")
 r = cl.plan(max_cost_usd=9999)
 check("bgm: plan clamps max_cost_usd to 10.00 on the wire", r["args"]["max_cost_usd"] == 10.0 and r["tool"] == "brute_genius_plan")
 check("bgm: default DNS space exact", r["args"]["space"] == {"ttl": [60,300,600], "weight": [1,5,10], "failover": ["active-passive","active-active"]})
 check("bgm: kill/xpu_probe reach the right tools", cl.kill("p")["tool"] == "brute_genius_kill" and cl.xpu_probe()["tool"] == "xpu_probe")
+check("bgm: base_url=\"\" forces stdio even though BRUTE_GENIUS_URL is set", cl.base_url == "" and cl._http is None)
 try: bgm.BruteGeniusClient(base_url="", server_script="/nope.py")._call_tool_stdio("x", {}); check("bgm: missing server raises", False)
 except bgm.BruteGeniusError: check("bgm: missing server raises", True)
 
-os.environ["BRUTE_GENIUS_URL"]=_u
+e=bgm.BruteGeniusClient(base_url=None); check("bgm: base_url=None still uses the env URL", e.base_url == "http://127.0.0.1:8000")
 # ---------- 3. admin logic: real route functions called directly; fastapi/pydantic STUBBED ----------
 fa = types.ModuleType("fastapi")
 class HTTPException(Exception):

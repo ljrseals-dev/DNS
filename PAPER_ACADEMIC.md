@@ -4,13 +4,13 @@
 
 **Design, Partial Verification, and Limitations**
 
-[AUTHOR NAME] · November 2026 · software release v1.3
+[AUTHOR NAME] · November 2026 · software release v1.4.1
 
 ---
 
 ## Abstract
 
-Combinatorial search services that consume metered accelerator time create a financial-risk problem that is architectural rather than algorithmic. This report describes a small administrative service that places a fixed cost ceiling (USD 10.00) between an authenticated HTTP caller and the Brute Genius search server of Seals Jr, reached through the Model Context Protocol (MCP). The ceiling is enforced redundantly at three layers; a mandatory accelerator probe precedes every costed plan; any plan lacking a parseable cost estimate or identifier is refused; and a termination route operates independently of local state. Two builds are maintained in parallel: a permissive baseline (Build A) and a hardened build (Build B), which additionally provides a weighted two-record DNS traffic split for comparing model-serving endpoints. Verification is partial. The code was syntax-checked and executed under an offline harness (42 of 42 checks passed) in which three framework libraries were stubbed; the framework-level test suite and all interaction with a live search server or DNS provider remain unexecuted. No latency or quality measurements were collected, and none are claimed.
+Combinatorial search services that consume metered accelerator time create a financial-risk problem that is architectural rather than algorithmic. This report describes a small administrative service that places a fixed cost ceiling (USD 10.00) between an authenticated HTTP caller and the Brute Genius search server of Seals Jr, reached through the Model Context Protocol (MCP). The ceiling is enforced redundantly at three layers; a mandatory accelerator probe precedes every costed plan; any plan lacking a parseable cost estimate or identifier is refused; and a termination route operates independently of local state. Two builds are maintained in parallel: a permissive baseline (Build A) and a hardened build (Build B), which additionally provides a weighted two-record DNS traffic split for comparing model-serving endpoints. Verification is partial. The code was syntax-checked and executed under an offline harness (44 of 44 checks passed) in which three framework libraries were stubbed; the framework-level test suite and all interaction with a live search server or DNS provider remain unexecuted. No latency or quality measurements were collected, and none are claimed.
 
 **Keywords:** Model Context Protocol, cost control, fail-closed design, weighted DNS, A/B experimentation.
 
@@ -86,7 +86,7 @@ The same contract tests (authentication, probe ordering, 402 on excess estimate,
 | Item | Status |
 |---|---|
 | Static parse of all modules | executed, passed |
-| Offline harness: real DNS client against a local HTTP server, real stdio transport against a fake server, route logic of both builds including the split | executed, 42 of 42 passed; `fastapi`, `pydantic`, and `httpx` were stubbed |
+| Offline harness: real DNS client against a local HTTP server, real stdio transport against a fake server, route logic of both builds including the split | executed, 44 of 44 passed; `fastapi`, `pydantic`, and `httpx` were stubbed |
 | Framework-level suite (`pytest`): routing, request validation, header wiring | written, not executed (dependencies not installable in the build environment) |
 | Live search server; live DNS provider | not exercised |
 
