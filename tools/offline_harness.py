@@ -127,5 +127,34 @@ h=types.ModuleType('httpx');h.Client=lambda **k:None;h.HTTPError=Exception;sys.m
 p = subprocess.run([sys.executable, "-c", code], cwd=REPO, env=env, capture_output=True, text=True)
 check("B: import without ADMIN_TOKEN raises RuntimeError", "RuntimeError" in p.stderr and "ADMIN_TOKEN" in p.stderr)
 
+
+# ---------- 4. A/B weighted split logic (Build B) ----------
+from dns_client import DNSClientError as _E
+class FakeDNS:
+    def __init__(s, fail_create_on=None, fail_update_on=None): s.created, s.deleted, s.updated = [], [], []; s.fc, s.fu = fail_create_on, fail_update_on
+    def create_record(s, **k):
+        if s.fc == len(s.created) + 1: raise _E("boom")
+        s.created.append(k); return {"id": f"r{len(s.created)}"}
+    def update_record(s, zone, rid, **k):
+        s.updated.append((rid, k))
+        if s.fu and rid == s.fu: raise _E("boom")
+        return {}
+    def delete_record(s, zone, rid): s.deleted.append(rid)
+def split_body(m, wa=90, wb=10, ca="10.0.0.1", cb="10.0.0.2"):
+    return m.SplitCreate(zone="z", name="llm.example.com", a=m.SplitVariant(content=ca, weight=wa, label="sq4"), b=m.SplitVariant(content=cb, weight=wb, label="sq2"))
+def sm(dns): m = mod("B"); m._dns = dns; m._ab_splits.clear(); return m
+m = sm(FakeDNS()); s, d = call(m.create_ab_split, split_body(m)); v = d["split"] if s == 200 else {}
+check("B split: create ok, shares 0.9/0.1, labels kept", s == 200 and v["share_a"] == 0.9 and v["share_b"] == 0.1 and v["a"]["label"] == "sq4" and [x["weight"] for x in m._dns.created] == [90, 10])
+m = sm(FakeDNS()); s, _ = call(m.create_ab_split, split_body(m, 0, 0)); check("B split: 0/0 weights -> 422", s == 422)
+m = sm(FakeDNS()); s, _ = call(m.create_ab_split, split_body(m, cb="10.0.0.1")); check("B split: identical content -> 422", s == 422)
+dns = FakeDNS(fail_create_on=2); m = sm(dns); s, d = call(m.create_ab_split, split_body(m)); check("B split: 2nd create fails -> 502, first rolled back, nothing registered", s == 502 and dns.deleted == ["r1"] and d["rolled_back"] == ["r1"] and not m._ab_splits)
+m = sm(FakeDNS()); call(m.create_ab_split, split_body(m)); s, _ = call(m.create_ab_split, split_body(m)); check("B split: duplicate -> 409", s == 409)
+m = sm(FakeDNS()); s, _ = call(m.shift_ab_weights, m.SplitShift(zone="z", name="llm.example.com", weight_a=50, weight_b=50)); check("B shift: unknown split -> 404", s == 404)
+dns = FakeDNS(); m = sm(dns); call(m.create_ab_split, split_body(m)); s, d = call(m.shift_ab_weights, m.SplitShift(zone="z", name="llm.example.com", weight_a=50, weight_b=50)); check("B shift: updates both, shares 0.5/0.5", s == 200 and d["split"]["share_a"] == 0.5 and [u[0] for u in dns.updated] == ["r1", "r2"])
+s, _ = call(m.shift_ab_weights, m.SplitShift(zone="z", name="llm.example.com", weight_a=0, weight_b=0)); check("B shift: 0/0 -> 422", s == 422)
+dns = FakeDNS(fail_update_on="r2"); m = sm(dns); call(m.create_ab_split, split_body(m)); s, d = call(m.shift_ab_weights, m.SplitShift(zone="z", name="llm.example.com", weight_a=50, weight_b=50))
+check("B shift: B update fails -> 502, A restored to 90, registry unchanged", s == 502 and d["a_restored"] is True and dns.updated[-1] == ("r1", {"weight": 90}) and m._ab_splits["z:llm.example.com"]["a"]["weight"] == 90)
+check("A: has no split endpoint", not hasattr(mod("A"), "create_ab_split"))
+
 f_ = [n for n, ok in results if not ok]
 print(f"\n{len(results)-len(f_)}/{len(results)} passed"); sys.exit(1 if f_ else 0)

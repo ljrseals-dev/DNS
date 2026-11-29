@@ -67,6 +67,10 @@ Rather than overwrite v1.0, the repo ships two builds behind one launcher (`BUIL
 
 A note on "weights": the open limitations in §5 are code and protocol issues (process-per-call stdio, a single assumed DNS REST shape, no rate limiting). They are not a model-weights problem. DNS record *weights* are a search dimension in the Brute Genius space (and are how weighted traffic splits are done), but tuning them cannot fix authentication or transport design.
 
+## 6c. Weights, revisited
+
+I first said the open limitations might come from "not having the proper weights." On review they don't, but weights *are* the right lever for the original goal, so Build B now has a weighted A/B traffic split (`/admin/dns/ab`): two records under one name with relative weights, rollback on partial failure, and a shift endpoint that restores the first record if the second update fails. Each side takes a `label` so it can name the model checkpoint behind it (for example an SQ4 versus an SQ2 host). The repo contains no Shifter code and I have not verified Shifter's numbers; the split only routes traffic. DNS caching makes splits approximate and slow to change (about one TTL), and the split registry is in-memory. Details and the measurement protocol are in `docs/WEIGHTS.md`.
+
 ## 7. Credit
 
 Full list in `CREDITS.md`. In short: **Lewis James Seals Jr (ljrseals-dev)** made Brute Genius, 5-Senses, and coding-agent, and the cost-ceiling idea is theirs. The open-source stack is FastAPI, Pydantic, Uvicorn, Requests, HTTPX; the protocol is MCP. The Shifter and ResonX.pro ideas informed my thinking but aren't implemented here. AI assistants helped me draft and I own the result.

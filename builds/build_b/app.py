@@ -66,6 +66,10 @@ _bg: Optional[BruteGeniusClient] = None
 # restart, so launches of pre-restart plans must be re-planned. Kill is exempt.
 _approved_plans: Dict[str, float] = {}
 
+# "zone:name" -> A/B split this service created (record ids, weights, labels).
+# In-memory like the plan registry: a restart forgets splits (records stay in DNS).
+_ab_splits: Dict[str, Dict[str, Any]] = {}
+
 
 def get_dns() -> DNSClient:
     global _dns
@@ -124,13 +128,35 @@ class KillRequest(BaseModel):
     plan_id: str
 
 
+class SplitVariant(BaseModel):
+    content: str  # e.g. IP or hostname of the host serving this variant
+    weight: int = Field(default=50, ge=0, le=65535)
+    label: Optional[str] = None  # e.g. the model checkpoint behind it: "sq4", "sq2", "fp16"
+
+
+class SplitCreate(BaseModel):
+    zone: str
+    name: str
+    record_type: str = "A"
+    ttl: int = Field(default=60, ge=1)
+    a: SplitVariant
+    b: SplitVariant
+
+
+class SplitShift(BaseModel):
+    zone: str
+    name: str
+    weight_a: int = Field(..., ge=0, le=65535)
+    weight_b: int = Field(..., ge=0, le=65535)
+
+
 # ---------------------------------------------------------------------------
 # App
 # ---------------------------------------------------------------------------
 app = FastAPI(
     title="DNS Brute Genius Admin",
     description="Secure admin API for DNS record management + Brute Genius combinatorial optimisation",
-    version="1.1.0",
+    version="1.2.0",
 )
 
 
@@ -217,6 +243,140 @@ def delete_dns_record(zone: str, record_id: str) -> None:
         client.delete_record(zone, record_id)
     except DNSClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+# ========================= DNS A/B weighted split =========================
+# Two records, same name, different content, different weights. Weights are
+# RELATIVE (90/10 and 9/1 are the same split). See docs/WEIGHTS.md for caveats:
+# resolver caching means the split is approximate and changes take ~TTL to land.
+
+def _record_id(rec: Any) -> Optional[str]:
+    if isinstance(rec, dict):
+        rid = rec.get("id")
+        if rid is None and isinstance(rec.get("result"), dict):
+            rid = rec["result"].get("id")
+        return None if rid is None else str(rid)
+    return None
+
+
+def _split_key(zone: str, name: str) -> str:
+    return f"{zone}:{name}"
+
+
+def _split_view(entry: Dict[str, Any]) -> Dict[str, Any]:
+    wa, wb = entry["a"]["weight"], entry["b"]["weight"]
+    total = wa + wb
+    return {
+        **entry,
+        "share_a": round(wa / total, 4) if total else 0.0,
+        "share_b": round(wb / total, 4) if total else 0.0,
+    }
+
+
+@app.post(
+    "/admin/dns/ab",
+    dependencies=[Depends(require_admin_token)],
+    status_code=status.HTTP_201_CREATED,
+)
+def create_ab_split(body: SplitCreate) -> Dict[str, Any]:
+    if body.a.weight + body.b.weight == 0:
+        raise HTTPException(status_code=422, detail="at least one weight must be greater than 0")
+    if body.a.content == body.b.content:
+        raise HTTPException(status_code=422, detail="a and b must point at different content")
+    key = _split_key(body.zone, body.name)
+    if key in _ab_splits:
+        raise HTTPException(
+            status_code=409,
+            detail="split already exists for this zone/name; use PATCH /admin/dns/ab/weights",
+        )
+    dns = get_dns()
+    created: List[Any] = []
+    try:
+        for variant in (body.a, body.b):
+            rec = dns.create_record(
+                zone=body.zone,
+                name=body.name,
+                type_=body.record_type,
+                content=variant.content,
+                ttl=body.ttl,
+                weight=variant.weight,
+            )
+            created.append(rec)
+            if _record_id(rec) is None:
+                raise DNSClientError("provider response had no record id")
+    except DNSClientError as exc:
+        rolled_back: List[str] = []
+        stuck: List[str] = []
+        for rec in created:
+            rid = _record_id(rec)
+            try:
+                if rid is None:
+                    raise DNSClientError("no record id to roll back")
+                dns.delete_record(body.zone, rid)
+                rolled_back.append(rid)
+            except DNSClientError:
+                stuck.append(rid or "unknown-id")
+        logger.error("A/B split create failed (%s); rolled_back=%s stuck=%s", exc, rolled_back, stuck)
+        raise HTTPException(
+            status_code=502,
+            detail={"message": str(exc), "rolled_back": rolled_back, "needs_manual_cleanup": stuck},
+        ) from exc
+
+    entry = {
+        "zone": body.zone,
+        "name": body.name,
+        "type": body.record_type.upper(),
+        "ttl": body.ttl,
+        "a": {"id": _record_id(created[0]), "content": body.a.content, "weight": body.a.weight, "label": body.a.label},
+        "b": {"id": _record_id(created[1]), "content": body.b.content, "weight": body.b.weight, "label": body.b.label},
+    }
+    _ab_splits[key] = entry
+    logger.info("A/B split created %s a=%s/%s b=%s/%s", key, body.a.label, body.a.weight, body.b.label, body.b.weight)
+    return {"ok": True, "split": _split_view(entry)}
+
+
+@app.get(
+    "/admin/dns/ab",
+    dependencies=[Depends(require_admin_token)],
+)
+def list_ab_splits() -> Dict[str, Any]:
+    return {"ok": True, "splits": [_split_view(e) for e in _ab_splits.values()]}
+
+
+@app.patch(
+    "/admin/dns/ab/weights",
+    dependencies=[Depends(require_admin_token)],
+)
+def shift_ab_weights(body: SplitShift) -> Dict[str, Any]:
+    if body.weight_a + body.weight_b == 0:
+        raise HTTPException(status_code=422, detail="at least one weight must be greater than 0")
+    key = _split_key(body.zone, body.name)
+    entry = _ab_splits.get(key)
+    if entry is None:
+        raise HTTPException(
+            status_code=404,
+            detail="no A/B split registered for this zone/name (registry is in-memory)",
+        )
+    dns = get_dns()
+    old_a = entry["a"]["weight"]
+    try:
+        dns.update_record(body.zone, entry["a"]["id"], weight=body.weight_a)
+    except DNSClientError as exc:  # nothing changed yet
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    try:
+        dns.update_record(body.zone, entry["b"]["id"], weight=body.weight_b)
+    except DNSClientError as exc:
+        try:  # restore A so the pair is not left half-shifted
+            dns.update_record(body.zone, entry["a"]["id"], weight=old_a)
+            restored = True
+        except DNSClientError:
+            restored = False
+        raise HTTPException(
+            status_code=502, detail={"message": str(exc), "a_restored": restored}
+        ) from exc
+    entry["a"]["weight"], entry["b"]["weight"] = body.weight_a, body.weight_b
+    logger.info("A/B split shifted %s a=%s b=%s", key, body.weight_a, body.weight_b)
+    return {"ok": True, "split": _split_view(entry)}
 
 
 # ========================= Brute Genius endpoints =========================
