@@ -8,7 +8,9 @@ A small FastAPI admin service that manages DNS records and drives the [Brute Gen
 > Read [`PAPER.md`](PAPER.md) for the design and the honest list of limitations. Credits in [`CREDITS.md`](CREDITS.md).
 
 ## Status
-Syntax-checked. Offline A/B tests (`tests/test_ab.py`) written but **not yet executed** (see paper §4). Not tested against a real Brute Genius server or DNS provider. Read the limitations before exposing this to a network.
+- **Executed (32/32 pass):** `python tools/offline_harness.py` runs the real `dns_client` against a local HTTP server, the real `brute_genius_mcp` stdio path against a fake MCP server, and the real route logic of both builds (402, fail-closed, launch registry, token check, kill). `fastapi`, `pydantic` and `httpx` were stubbed because they could not be installed in the build sandbox, so this does **not** cover routing, 422 validation or header wiring.
+- **Still unexecuted:** `pytest -q` (`tests/test_ab.py`), which needs the real dependencies. CI runs it on first push.
+- Not tested against a real Brute Genius server or DNS provider.
 
 ## A/B builds
 Two builds live side by side so you can compare them; shared code (`dns_client.py`, `brute_genius_mcp.py`) is identical.
